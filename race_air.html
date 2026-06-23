@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>3D 蒼穹迴旋：王牌空戰鏡速賽 (視角優化版)</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+        body, html { width: 100%; height: 100%; overflow: hidden; background: #050510; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; color: #fff; }
+        #gameWrapper { display: flex; width: 100%; height: 100%; }
+        
+        #mainStage { position: relative; flex: 1; height: 100%; background: #000; display: flex; justify-content: center; align-items: center; }
+        canvas { background: #0c1020; display: block; box-shadow: 0 0 20px rgba(0,0,0,0.8); }
+        
+        #sidebar { width: 320px; height: 100%; background: #11111a; border-left: 2px solid #222235; padding: 20px; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; }
+        h2, h3 { color: #f1c40f; text-transform: uppercase; letter-spacing: 1px; border-bottom: 2px solid #222235; padding-bottom: 5px; }
+        .track-list { display: flex; flex-direction: column; gap: 8px; }
+        .track-btn { background: #1c1c28; border: 1px solid #2d2d44; padding: 10px 15px; border-radius: 6px; color: #fff; text-align: left; cursor: pointer; transition: 0.2s; }
+        .track-btn:hover { background: #27273a; border-color: #5dade2; }
+        .track-btn.active { background: #2e86de; border-color: #5dade2; font-weight: bold; }
+        .leaderboard-table { width: 100%; border-collapse: collapse; margin-top: 5px; font-size: 14px; }
+        .leaderboard-table th, .leaderboard-table td { padding: 8px 10px; text-align: left; }
+        .leaderboard-table th { background: #1a1a26; color: #a5a5c5; font-weight: 600; }
+        .leaderboard-table tr:nth-child(even) { background: #141420; }
+        .leaderboard-table tr.player-row { color: #5dade2; font-weight: bold; background: rgba(93, 173, 226, 0.1) !important; }
+        
+        #hud { position: absolute; top: 15px; left: 15px; color: #fff; font-size: 14px; pointer-events: none; text-shadow: 1px 1px 2px #000; font-family: monospace; line-height: 1.6; background: rgba(5,5,15,0.6); padding: 10px; border-radius: 6px; z-index: 5; border: 1px solid rgba(255,255,255,0.1); }
+        #raceOverScreen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(5,5,15,0.9); display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 15px; z-index: 100; visibility: hidden; }
+        #raceOverScreen h1 { color: #f1c40f; font-size: 36px; }
+        .next-btn { background: #27ae60; color: white; border: none; padding: 12px 30px; font-size: 18px; border-radius: 6px; cursor: pointer; font-weight: bold; }
+        .next-btn:hover { background: #2ecc71; }
+
+        #touchOverlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; display: none; }
+        .touch-zone { position: absolute; height: 100%; display: flex; justify-content: center; align-items: center; color: rgba(255,255,255,0.15); font-size: 16px; font-weight: bold; font-family: sans-serif; text-transform: uppercase; text-align: center; }
+        
+        #zoneSteer { left: 0; width: 50%; background: rgba(255, 255, 255, 0.01); border-right: 1px dashed rgba(255,255,255,0.08); }
+        #zoneGas { right: 0; top: 0; width: 50%; height: 65%; background: rgba(46, 204, 113, 0.02); }
+        #zoneBrake { right: 0; bottom: 0; width: 50%; height: 35%; background: rgba(231, 76, 60, 0.02); border-top: 1px dashed rgba(255,255,255,0.08); }
+
+        #desktopHint { position: absolute; bottom: 15px; left: 15px; background: rgba(0,0,0,0.6); padding: 5px 10px; border-radius: 4px; font-size: 12px; pointer-events: none; color: #888; }
+
+        @media (pointer: coarse) { #touchOverlay { display: block; } #desktopHint { display: none; } }
+    </style>
+</head>
+<body>
+
+<div id="gameWrapper">
+    <div id="mainStage">
+        <div id="hud">
+            航線: <span id="trackNameUi">-</span><br>
+            空域: <span id="trackEnvUi">-</span><br>
+            空速: <span id="speedUi">0</span>節 (kts)<br>
+            高度: <span id="altitudeUi">1500</span>呎 (ft)<br>
+            圈數: <span id="lapCountUi">1 / 2</span><br>
+            排名: <span id="liveRankUi">4</span> / 4
+        </div>
+
+        <div id="desktopHint">飛行控制：W/S 控制升降，A/D 控制左右轉，↑ 控制油門，↓ 控制減速</div>
+        
+        <div id="raceOverScreen">
+            <h1>分站完賽！</h1>
+            <p id="raceResultText" style="font-size: 18px; text-align:center;"></p>
+            <button class="next-btn" onclick="applyRaceResults()">確認並結算積分</button>
+        </div>
+
+        <div id="touchOverlay">
+            <div id="zoneSteer" class="touch-zone">🕹️ 左區全螢幕滑動<br><span style="font-size:11px;color:#555;margin-top:5px;">上下控制升降 / 左右控制轉向</span></div>
+            <div id="zoneGas" class="touch-zone">推進油門 🚀</div>
+            <div id="zoneBrake" class="touch-zone">開啟襟翼減速 🛑</div>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <div id="sidebar">
+        <h2>王牌飛行聯賽</h2>
+        <div class="track-list" id="trackListContainer"></div>
+        <h3>聯賽總積分榜</h3>
+        <table class="leaderboard-table">
+            <thead>
+                <tr><th>排名</th><th>飛行員</th><th>總積分</th></tr>
+            </thead>
+            <tbody id="championshipLeaderboard"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const WIDTH = 640, HEIGHT = 360;
+
+    let currentTrackIndex = 0;
+    let position = 0, playerX = 0, playerY = 1500, speed = 0, currentLap = 1;
+    const totalLaps = 2;
+    let isRaceOver = false;
+    let playerFinishingRank = 4;
+    
+    let bgSkyX = 0;
+    let bgSkyY = 0;
+    let propAngle = 0;
+
+    const maxSpeed = 350, accel = 3.0, decel = -1.5, breakDecel = -5;
+    const segL = 200, cameraDepth = 0.84, drawDistance = 80;
+
+    let championshipScores = { '玩家 (You)': 0, 'AI_紅爵士': 0, 'AI_鋼鐵翼': 0, 'AI_藍天俠': 0 };
+
+    let aiPlanes = [
+        { id: 'AI_紅爵士', pos: 2500,  x: -0.3, y: 200, speed: 210, maxSpeed: 240, color: '#ff3f34', name: '紅爵士' },
+        { id: 'AI_鋼鐵翼', pos: 6000,  x: 0.3,  y: -100, speed: 220, maxSpeed: 255, color: '#d2dae2', name: '鋼鐵翼' },
+        { id: 'AI_藍天俠', pos: 10000, x: 0.0,  y: 400, speed: 200, maxSpeed: 230, color: '#ffa801', name: '藍天俠' }
+    ];
+
+    const trackDefinitions = [
+        { name: "1. 峽谷初飛", env: "黃昏大峽谷", rx: 24000, rz: 16000, length: 1000, bgType: 'canyon', theme: { sky: '#4a154b', horizon: '#e67e22', cloud: '#e74c3c', ringColor: '#00ffcc' } },
+        { name: "2. 雲海穿梭", env: "高空積雨雲", rx: 18000, rz: 18000, length: 1200, wave: (i, len)=> Math.sin(i/len * Math.PI * 4) * 3000, bgType: 'clouds', theme: { sky: '#1e3799', horizon: '#4a69bd', cloud: '#ffffff', ringColor: '#f1c40f' } },
+        { name: "3. 夜幕群島", env: "極光海灣", rx: 30000, rz: 12000, length: 1100, bgType: 'aurora', theme: { sky: '#0c2461', horizon: '#079992', cloud: '#38ada9', ringColor: '#ff00ff' } }
+    ];
+
+    let segments = []; let mapPoints = [];
+    let trackW = 0, trackH = 0, trackCenterX = 0, trackCenterZ = 0, totalTrackLength = 0;
+
+    function buildTrack(index) {
+        const def = trackDefinitions[index];
+        document.getElementById('trackNameUi').innerText = def.name;
+        document.getElementById('trackEnvUi').innerText = def.env;
+        
+        segments = []; mapPoints = [];
+        let mapBounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+        const len = def.length; totalTrackLength = len * segL;
+
+        for (let i = 0; i < len; i++) {
+            let angle = (i / len) * Math.PI * 2;
+            let offset = def.wave ? def.wave(i, len) : 0;
+            let x = Math.sin(angle) * (def.rx + offset);
+            let z = Math.cos(angle) * (def.rz + offset);
+            mapPoints.push({ x: x, z: z });
+            if (x < mapBounds.minX) mapBounds.minX = x; if (x > mapBounds.maxX) mapBounds.maxX = x;
+            if (z < mapBounds.minZ) mapBounds.minZ = z; if (z > mapBounds.maxZ) mapBounds.maxZ = z;
+        }
+        trackW = mapBounds.maxX - mapBounds.minX; trackH = mapBounds.maxZ - mapBounds.minZ;
+        trackCenterX = mapBounds.minX + trackW / 2; trackCenterZ = mapBounds.minZ + trackH / 2;
+
+        for (let i = 0; i < len; i++) {
+            let nextIdx = (i + 1) % len; let prevIdx = (i - 1 + len) % len;
+            let angleCurrent = Math.atan2(mapPoints[nextIdx].x - mapPoints[i].x, mapPoints[nextIdx].z - mapPoints[i].z);
+            let anglePrev = Math.atan2(mapPoints[i].x - mapPoints[prevIdx].x, mapPoints[i].z - mapPoints[prevIdx].z);
+            let curveDiff = angleCurrent - anglePrev;
+            if (curveDiff > Math.PI) curveDiff -= Math.PI * 2; if (curveDiff < -Math.PI) curveDiff += Math.PI * 2;
+
+            let ringY = Math.sin(i / 15) * 450; 
+
+            segments.push({
+                index: i, 
+                p1: { x: 0, y: ringY, z: i * segL }, 
+                p2: { x: 0, y: ringY, z: (i + 1) * segL },
+                curve: -curveDiff * 35,
+                ringY: ringY,
+                hasRing: (i % 9 === 0), 
+                isFinishLine: (i === 0)
+            });
+        }
+        position = 0; playerX = 0; playerY = 1500; speed = 0; currentLap = 1; isRaceOver = false; bgSkyX = 0; bgSkyY = 0;
+        document.getElementById('raceOverScreen').style.visibility = 'hidden';
+        aiPlanes[0].pos = 2500; aiPlanes[1].pos = 6000; aiPlanes[2].pos = 10000;
+    }
+
+    function initLeagueUI() {
+        const container = document.getElementById('trackListContainer'); container.innerHTML = '';
+        trackDefinitions.forEach((track, idx) => {
+            const btn = document.createElement('button'); btn.className = `track-btn ${idx === currentTrackIndex ? 'active' : ''}`;
+            btn.innerText = `${track.name}`;
+            btn.onclick = () => { currentTrackIndex = idx; document.querySelectorAll('.track-btn').forEach(b => b.classList.remove('active')); btn.classList.add('active'); buildTrack(idx); };
+            container.appendChild(btn);
+        });
+        updateLeaderboardDOM();
+    }
+
+    function updateLeaderboardDOM() {
+        const tbody = document.getElementById('championshipLeaderboard'); const sorted = Object.entries(championshipScores).sort((a,b) => b[1] - a[1]);
+        tbody.innerHTML = '';
+        sorted.forEach(([name, score], rank) => {
+            const tr = document.createElement('tr'); if (name === '玩家 (You)') tr.className = 'player-row';
+            tr.innerHTML = `<td>${rank + 1}</td><td>${name.replace('AI_', '')}</td><td>${score} pts</td>`;
+            tbody.appendChild(tr);
+        });
+    }
+
+    function triggerRaceEnd(finalRank) {
+        isRaceOver = true; playerFinishingRank = finalRank;
+        let rewardText = finalRank === 1 ? "藍天王牌！獲得 10 積分！" : finalRank === 2 ? "優秀飛行！獲得 6 積分！" : finalRank === 3 ? "順利完賽！獲得 4 積分！" : "遺憾淘汰。";
+        document.getElementById('raceResultText').innerHTML = `你以第 <b>${finalRank}</b> 名飛越終點線。<br>${rewardText}`;
+        document.getElementById('raceOverScreen').style.visibility = 'visible';
+    }
+
+    function applyRaceResults() {
+        if(playerFinishingRank === 1) { championshipScores['玩家 (You)'] += 10; championshipScores['AI_紅爵士'] += 6; championshipScores['AI_鋼鐵翼'] += 4; } 
+        else if(playerFinishingRank === 2) { championshipScores['AI_紅爵士'] += 10; championshipScores['玩家 (You)'] += 6; championshipScores['AI_鋼鐵翼'] += 4; } 
+        else if(playerFinishingRank === 3) { championshipScores['AI_紅爵士'] += 10; championshipScores['AI_鋼鐵翼'] += 6; championshipScores['玩家 (You)'] += 4; } 
+        else { championshipScores['AI_紅爵士'] += 10; championshipScores['AI_鋼鐵翼'] += 6; championshipScores['AI_藍天俠'] += 4; }
+        document.getElementById('raceOverScreen').style.visibility = 'hidden'; updateLeaderboardDOM();
+        if (currentTrackIndex < trackDefinitions.length - 1) { currentTrackIndex++; initLeagueUI(); buildTrack(currentTrackIndex); } else { alert("全空域聯賽完賽！"); }
+    }
+
+    const controls = { gas: false, brake: false, pitchUp: false, pitchDown: false, steerLeft: false, steerRight: false, touchX: 0, touchY: 0 };
+    
+    const keyMap = { 
+        'ArrowUp':'gas', 'ArrowDown':'brake',
+        'w':'pitchDown', 'W':'pitchDown', 
+        's':'pitchUp', 'S':'pitchUp',     
+        'a':'steerLeft', 'A':'steerLeft', 'ArrowLeft':'steerLeft',
+        'd':'steerRight', 'D':'steerRight', 'ArrowRight':'steerRight'
+    };
+    window.addEventListener('keydown', e => { if(keyMap[e.key]) controls[keyMap[e.key]] = true; });
+    window.addEventListener('keyup', e => { if(keyMap[e.key]) controls[keyMap[e.key]] = false; });
+
+    const overlay = document.getElementById('touchOverlay');
+    overlay.addEventListener('touchstart', handleTouch, { passive: false });
+    overlay.addEventListener('touchmove', handleTouch, { passive: false });
+    overlay.addEventListener('touchend', handleTouchEnd, { passive: false });
+
+    function handleTouch(e) {
+        e.preventDefault();
+        let activeGas = false; let activeBrake = false;
+        let hasSteerTouch = false; let sX = 0; let sY = 0;
+
+        const rect = overlay.getBoundingClientRect();
+        const midX = rect.left + rect.width / 2;
+        const h65 = rect.top + rect.height * 0.65;
+
+        for (let i = 0; i < e.touches.length; i++) {
+            let t = e.touches[i];
+            if (t.clientX < midX) {
+                hasSteerTouch = true;
+                let zoneW = midX - rect.left; let zoneH = rect.height;
+                let cX = rect.left + zoneW / 2; let cY = rect.top + zoneH / 2;
+                sX = (t.clientX - cX) / (zoneW / 2);
+                sY = (t.clientY - cY) / (zoneH / 2); 
+            } else {
+                if (t.clientY < h65) activeGas = true; else activeBrake = true;
+            }
+        }
+        controls.gas = activeGas; controls.brake = activeBrake;
+        if (hasSteerTouch) {
+            controls.touchX = Math.max(-1, Math.min(1, sX));
+            controls.touchY = Math.max(-1, Math.min(1, sY));
+        } else {
+            controls.touchX = 0; controls.touchY = 0;
+        }
+    }
+    function handleTouchEnd(e) {
+        e.preventDefault();
+        if (e.touches.length === 0) { controls.gas = false; controls.brake = false; controls.touchX = 0; controls.touchY = 0; } 
+        else { handleTouch(e); }
+    }
+
+    function project(p, cameraX, cameraY, cameraZ) {
+        const scale = cameraDepth / (p.z - cameraZ);
+        return {
+            x: Math.round((WIDTH / 2) + (scale * (p.x - cameraX) * WIDTH / 2)),
+            y: Math.round((HEIGHT / 2) - (scale * (p.y - cameraY) * HEIGHT / 2)),
+            w: Math.round(scale * 2000 * WIDTH / 2)
+        };
+    }
+
+    function update() {
+        if (isRaceOver) return;
+
+        if (controls.gas) speed += accel; else if (controls.brake) speed += breakDecel; else speed += decel;
+        speed = Math.max(80, Math.min(speed, maxSpeed)); 
+
+        position += speed;
+        propAngle += (speed * 0.12); 
+
+        const playerSegIndex = Math.floor(position / segL) % segments.length;
+        const currentSeg = segments[playerSegIndex];
+        let currentCurve = currentSeg ? currentSeg.curve : 0;
+        
+        bgSkyX += (speed / maxSpeed) * currentCurve * 1.8;
+
+        if (position >= totalTrackLength) {
+            if (currentLap < totalLaps) {
+                position -= totalTrackLength;
+                currentLap++;
+            } else { 
+                let finalRank = 4; 
+                aiPlanes.forEach(c => { if (totalTrackLength > c.pos) finalRank--; }); 
+                triggerRaceEnd(finalRank); 
+                return; 
+            }
+        }
+
+        if(currentSeg) playerX -= (speed / maxSpeed) * currentCurve * 0.04;
+
+        const ratio = (speed / maxSpeed + 0.3);
+        
+        if (controls.steerLeft) { playerX -= 0.04 * ratio; bgSkyX -= 2.5; }
+        if (controls.steerRight) { playerX += 0.04 * ratio; bgSkyX += 2.5; }
+        if (Math.abs(controls.touchX) > 0.02) { playerX += 0.05 * controls.touchX * ratio; bgSkyX += 3 * controls.touchX; }
+        playerX = Math.max(-2.5, Math.min(2.5, playerX));
+
+        if (controls.pitchUp) { playerY += 18 * ratio; bgSkyY -= 2; }
+        if (controls.pitchDown) { playerY -= 18 * ratio; bgSkyY += 2; }
+        if (Math.abs(controls.touchY) > 0.02) { playerY -= 22 * controls.touchY * ratio; bgSkyY += 2.5 * controls.touchY; }
+        playerY = Math.max(-800, Math.min(1800, playerY)); 
+
+        aiPlanes.forEach(p => {
+            p.x += Math.sin(p.pos / 1500) * 0.015;
+            p.y += Math.cos(p.pos / 1000) * 4;
+            p.speed += (Math.random() - 0.5) * 4; p.speed = Math.max(180, Math.min(p.speed, p.maxSpeed));
+            p.pos += p.speed; if (p.pos >= totalTrackLength) p.pos -= totalTrackLength;
+        });
+
+        document.getElementById('speedUi').innerText = Math.round(speed);
+        document.getElementById('altitudeUi').innerText = Math.round(playerY + 1200);
+        document.getElementById('lapCountUi').innerText = `${currentLap} / ${totalLaps}`;
+        let liveRank = 4; aiPlanes.forEach(c => { if (position > c.pos) liveRank--; });
+        document.getElementById('liveRankUi').innerText = liveRank;
+    }
+
+    function drawSkyEnvironment(type, theme) {
+        let grad = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+        grad.addColorStop(0, theme.sky); grad.addColorStop(0.5, theme.horizon); grad.addColorStop(1, '#050510');
+        ctx.fillStyle = grad; ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        ctx.save();
+        let offsetX = -bgSkyX % WIDTH;
+        let offsetY = -bgSkyY * 0.3; 
+
+        for (let i = -1; i <= 1; i++) {
+            let cx = offsetX + i * WIDTH;
+            let cy = HEIGHT / 2 + offsetY;
+
+            if (type === 'canyon') {
+                ctx.fillStyle = '#2c0c30';
+                ctx.beginPath(); ctx.moveTo(cx, HEIGHT); ctx.lineTo(cx + 120, cy + 30); ctx.lineTo(cx + 250, cy + 90); ctx.lineTo(cx + 400, cy + 20); ctx.lineTo(cx + 640, HEIGHT); ctx.closePath(); ctx.fill();
+            } else if (type === 'clouds') {
+                ctx.fillStyle = 'rgba(255,255,255,0.15)';
+                ctx.beginPath(); ctx.arc(cx + 200, cy - 30, 60, 0, Math.PI*2); ctx.arc(cx + 270, cy - 60, 90, 0, Math.PI*2); ctx.arc(cx + 350, cy - 30, 70, 0, Math.PI*2); ctx.closePath(); ctx.fill();
+            } else if (type === 'aurora') {
+                ctx.strokeStyle = 'rgba(39, 174, 96, 0.4)'; ctx.lineWidth = 20; ctx.lineCap = 'round';
+                ctx.beginPath(); ctx.moveTo(cx, cy - 80); ctx.bezierCurveTo(cx + 200, cy - 140, cx + 400, cy - 40, cx + 640, cy - 100); ctx.stroke();
+            }
+        }
+        ctx.restore();
+    }
+
+    function render() {
+        ctx.clearRect(0, 0, WIDTH, HEIGHT);
+        const def = trackDefinitions[currentTrackIndex];
+        drawSkyEnvironment(def.bgType, def.theme);
+
+        const startSeg = Math.floor(position / segL);
+        let dx = 0, xOffset = 0;
+        const renderBuffer = [];
+
+        for (let n = 0; n < drawDistance; n++) {
+            if(!segments[(startSeg + n) % segments.length]) continue;
+            const currSeg = segments[(startSeg + n) % segments.length];
+            const loop = (startSeg + n) >= segments.length ? totalTrackLength : 0;
+
+            dx += currSeg.curve; xOffset += dx;
+            const p1 = project({ x: currSeg.p1.x - xOffset, y: currSeg.p1.y, z: currSeg.p1.z }, playerX * 1500, playerY, position - loop);
+            if (p1.z < position - loop) continue; 
+
+            renderBuffer.push({ p1, currSeg, segmentIndex: currSeg.index, xOffset });
+        }
+
+        for (let i = renderBuffer.length - 1; i >= 0; i--) {
+            const { p1, currSeg, segmentIndex, xOffset } = renderBuffer[i];
+
+            if (p1.w > 2) {
+                if (currSeg.hasRing) {
+                    ctx.save();
+                    let distToPlayer = Math.abs(currSeg.p1.z - position);
+                    let isClose = (distToPlayer < 400);
+                    
+                    ctx.globalAlpha = isClose ? 0.8 : 0.35;
+                    ctx.shadowBlur = isClose ? 15 : 5;
+                    ctx.shadowColor = def.theme.ringColor;
+                    ctx.fillStyle = def.theme.ringColor;
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = Math.max(1, p1.w * 0.01);
+
+                    let rW = p1.w * 0.35; let rH = p1.w * 0.25; 
+
+                    ctx.beginPath();
+                    ctx.moveTo(p1.x, p1.y - rH * 0.4);            
+                    ctx.lineTo(p1.x + rW, p1.y + rH * 0.6);       
+                    ctx.lineTo(p1.x + rW * 0.4, p1.y + rH * 0.3);   
+                    ctx.lineTo(p1.x - rW * 0.4, p1.y + rH * 0.3);   
+                    ctx.lineTo(p1.x - rW, p1.y + rH * 0.6);       
+                    ctx.closePath();
+                    ctx.fill(); ctx.stroke(); ctx.restore();
+                }
+
+                if (currSeg.isFinishLine) {
+                    ctx.save();
+                    ctx.strokeStyle = '#f1c40f'; ctx.lineWidth = p1.w * 0.06;
+                    ctx.beginPath();
+                    ctx.moveTo(p1.x - p1.w * 0.8, p1.y + p1.w);
+                    ctx.lineTo(p1.x - p1.w * 0.8, p1.y - p1.w * 0.2);
+                    ctx.lineTo(p1.x + p1.w * 0.8, p1.y - p1.w * 0.2);
+                    ctx.lineTo(p1.x + p1.w * 0.8, p1.y + p1.w);
+                    ctx.stroke();
+                    ctx.fillStyle = '#ffffff'; ctx.fillRect(p1.x - p1.w * 0.8, p1.y - p1.w * 0.2, p1.w * 1.6, p1.w * 0.15);
+                    ctx.fillStyle = '#000000'; ctx.font = `bold ${Math.round(p1.w*0.1)}px Arial`; ctx.textAlign = 'center';
+                    ctx.fillText("FINISH", p1.x, p1.y - p1.w * 0.08);
+                    ctx.restore();
+                }
+            }
+
+            aiPlanes.forEach(p => {
+                const aiSegIndex = Math.floor(p.pos / segL) % segments.length;
+                if (aiSegIndex === segmentIndex) {
+                    let loopOffset = 0;
+                    if (p.pos < position && position > totalTrackLength * 0.7) loopOffset = totalTrackLength;
+                    if (p.pos > position && position < totalTrackLength * 0.3) loopOffset = -totalTrackLength;
+
+                    const scale = cameraDepth / (p.pos - position + loopOffset);
+                    if (scale > 0) {
+                        const aiX = Math.round((WIDTH / 2) + (scale * (p.x * 1500 - playerX * 1500 - xOffset) * WIDTH / 2));
+                        const aiY = Math.round((HEIGHT / 2) - (scale * (p.y - playerY) * HEIGHT / 2));
+                        const aiW = Math.round(scale * 2000 * WIDTH / 2) * 0.22;
+                        if (aiY < HEIGHT && aiY > 0) drawNpcPlane(aiX, aiY, aiW, p.color, p.name);
+                    }
+                }
+            });
+        }
+
+        ctx.save(); 
+        ctx.translate(WIDTH / 2, HEIGHT - 75);
+        let currentSteerDelta = controls.steerLeft ? -1 : (controls.steerRight ? 1 : controls.touchX);
+        let planeRoll = currentSteerDelta * 24; 
+        ctx.rotate(planeRoll * Math.PI / 180); 
+        drawPlayerPlane(); 
+        ctx.restore();
+
+        drawMiniMap();
+    }
+
+    // ==========================================================
+    // 視角優化：先畫螺旋槳，再疊加機身結構，建立真實的機頭遮擋空間感
+    // ==========================================================
+    function drawPlayerPlane() {
+        // 1. 先畫位於前方的螺旋槳（旋轉圓心在機頭）
+        ctx.save(); 
+        ctx.translate(0, -42); 
+        ctx.rotate(propAngle * Math.PI / 180);
+        ctx.strokeStyle = '#f1c40f'; 
+        ctx.lineWidth = 3; 
+        ctx.beginPath(); 
+        ctx.moveTo(0, -28); 
+        ctx.lineTo(0, 28); 
+        ctx.stroke();
+        ctx.restore();
+
+        // 2. 再繪製機身各部位（蓋在螺旋槳後方下半部）
+        ctx.fillStyle = '#5dade2'; ctx.fillRect(-10, -35, 20, 50); // 主機身
+        ctx.fillStyle = '#2e86de'; ctx.fillRect(-6, -42, 12, 12);  // 機頭罩
+        ctx.fillStyle = '#3498db'; ctx.beginPath(); ctx.moveTo(-65, -15); ctx.lineTo(65, -15); ctx.lineTo(15, 5); ctx.lineTo(-15, 5); ctx.closePath(); ctx.fill(); // 主機翼
+        ctx.fillStyle = '#2980b9'; ctx.fillRect(-22, 15, 44, 6); ctx.fillRect(-3, 5, 6, 15); // 尾翼
+    }
+
+    function drawNpcPlane(x, y, w, color, name) {
+        ctx.fillStyle = color; ctx.fillRect(x - w*0.08, y - w*0.3, w*0.16, w*0.4); 
+        ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(x - w*0.5, -w*0.1 + y); ctx.lineTo(x + w*0.5, -w*0.1 + y); ctx.lineTo(x + w*0.1, w*0.05 + y); ctx.lineTo(x - w*0.1, w*0.05 + y); ctx.closePath(); ctx.fill(); 
+        ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y - w*0.3, w*0.2, 0, Math.PI*2); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.font = '9px monospace'; ctx.textAlign = 'center'; ctx.fillText(name, x, y - w * 0.45);
+    }
+
+    function drawMiniMap() {
+        const mapX = WIDTH - 125, mapY = 15, mapW = 110, mapH = 80;
+        ctx.fillStyle = 'rgba(5, 5, 15, 0.75)'; ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+        ctx.fillRect(mapX, mapY, mapW, mapH); ctx.strokeRect(mapX, mapY, mapW, mapH);
+        if(mapPoints.length === 0) return;
+
+        ctx.save(); ctx.translate(mapX + mapW / 2, mapY + mapH / 2);
+        const autoScale = Math.min((mapW - 16)/trackW, (mapH - 16)/trackH); ctx.scale(autoScale, autoScale); ctx.translate(-trackCenterX, -trackCenterZ);
+
+        ctx.strokeStyle = 'rgba(52, 152, 219, 0.4)'; ctx.lineWidth = 2.0 / autoScale; ctx.beginPath();
+        mapPoints.forEach((p, idx) => { if (idx === 0) ctx.moveTo(p.x, p.z); else ctx.lineTo(p.x, p.z); });
+        ctx.closePath(); ctx.stroke();
+
+        aiPlanes.forEach(p => {
+            let idx = Math.floor(p.pos / segL) % mapPoints.length; let pt = mapPoints[idx];
+            if (pt) { ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(pt.x, pt.z, 2.0 / autoScale, 0, Math.PI * 2); ctx.fill(); }
+        });
+        let pIdx = Math.floor(position / segL) % mapPoints.length; let pPt = mapPoints[pIdx];
+        if (pPt) { ctx.fillStyle = '#00ffcc'; ctx.beginPath(); ctx.arc(pPt.x, pPt.z, 2.6 / autoScale, 0, Math.PI * 2); ctx.fill(); }
+        ctx.restore();
+    }
+
+    function resize() { const scale = Math.min(window.innerWidth / WIDTH, window.innerHeight / HEIGHT); canvas.width = WIDTH * scale; canvas.height = HEIGHT * scale; ctx.scale(scale, scale); }
+    window.addEventListener('resize', resize); resize();
+
+    function loop() { update(); render(); requestAnimationFrame(loop); }
+    initLeagueUI(); buildTrack(0); loop();
+</script>
+</body>
+</html>
